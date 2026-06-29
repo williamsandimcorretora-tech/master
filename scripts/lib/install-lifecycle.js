@@ -4,7 +4,7 @@ const path = require('path');
 
 const { resolveInstallPlan, loadInstallManifests } = require('./install-manifests');
 const { readInstallState, writeInstallState } = require('./install-state');
-const { assertWithinTrustedRoot } = require('./path-safety');
+const { assertWithinTrustedRoot, isWithinRoot } = require('./path-safety');
 const { createManifestInstallPlan } = require('./install-executor');
 const { getInstallTargetAdapter, listInstallTargetAdapters } = require('./install-targets/registry');
 
@@ -979,6 +979,13 @@ function repairInstalledStates(options = {}) {
         };
       }
 
+      // Fail closed before writing install-state: in the recorded/legacy
+      // branch installStatePath is copied verbatim from the project-local,
+      // attacker-controllable install-state file (createRepairPlanFromRecord),
+      // so the destination MUST be confined to the adapter-derived trusted
+      // root — mirroring the uninstall guard (GHSA-hfpv-w6mp-5g95).
+      assertWithinTrustedRoot(desiredPlan.installStatePath, record.targetRoot, 'repair');
+
       if (repairOperations.length > 0) {
         for (const operation of repairOperations) {
           executeRepairOperation(context.repoRoot, operation, record.targetRoot);
@@ -1036,7 +1043,15 @@ function cleanupEmptyParentDirs(filePath, stopAt) {
   let currentPath = path.dirname(filePath);
   const normalizedStopAt = path.resolve(stopAt);
 
-  while (currentPath && path.resolve(currentPath).startsWith(normalizedStopAt) && path.resolve(currentPath) !== normalizedStopAt) {
+  // Walk upward removing empty dirs, but never delete the stop boundary
+  // itself or anything outside it. Use the symlink-aware containment from
+  // path-safety rather than a prefix string match — `startsWith` would treat
+  // a sibling like `/x/.claude-evil` as living within `/x/.claude`.
+  while (
+    currentPath &&
+    path.resolve(currentPath) !== normalizedStopAt &&
+    isWithinRoot(currentPath, normalizedStopAt)
+  ) {
     if (!fs.existsSync(currentPath)) {
       currentPath = path.dirname(currentPath);
       continue;
@@ -1104,7 +1119,9 @@ function uninstallInstalledStates(options = {}) {
       }
 
       for (const cleanupTarget of cleanupTargets) {
-        cleanupEmptyParentDirs(cleanupTarget, state.target.root);
+        // Bound the cleanup by the adapter-derived trusted root, never the
+        // attacker-controllable `state.target.root` from the install-state file.
+        cleanupEmptyParentDirs(cleanupTarget, record.targetRoot);
       }
 
       return {

@@ -49,7 +49,14 @@ function isWithinRoot(target, root) {
   if (!root) {
     return false;
   }
-  const realRoot = safeRealpath(root);
+  // Canonicalize root and target with the SAME nearest-existing-ancestor
+  // symlink resolution. Using safeRealpath(root) here left a not-yet-created
+  // root in the unresolved namespace while the target was resolved, so a
+  // legitimately-contained target under a symlinked ancestor (e.g. /tmp on
+  // macOS, or an install root not yet materialized during repair/auto-update
+  // replay) was false-rejected. For an existing root this is byte-identical to
+  // the prior safeRealpath(root), so no path outside root is newly accepted.
+  const realRoot = realpathNearestExisting(root);
   const realTarget = realpathNearestExisting(target);
   if (realTarget === realRoot) {
     return true;

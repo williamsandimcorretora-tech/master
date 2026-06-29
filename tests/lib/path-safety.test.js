@@ -74,6 +74,27 @@ try {
   test('refuses a missing destination path', () => {
     assert.throws(() => assertWithinTrustedRoot('', root, 'repair'), /missing destination path/);
   });
+
+  test('contains children of a not-yet-created root reached through a symlinked ancestor (symmetry fix)', () => {
+    const realAncestor = path.join(root, 'real-ancestor');
+    const linkAncestor = path.join(root, 'symlinked-ancestor');
+    fs.mkdirSync(realAncestor, { recursive: true });
+    try {
+      fs.symlinkSync(realAncestor, linkAncestor, 'dir');
+    } catch {
+      console.log('    (symlink unsupported on this platform; skipping)');
+      return;
+    }
+    // A root that does NOT exist yet, reached THROUGH the symlinked ancestor —
+    // exactly the repair/auto-update replay case before the root is materialized.
+    const nonExistentRoot = path.join(linkAncestor, 'install-root');
+    const child = path.join(nonExistentRoot, 'skills', 'x.md');
+    // Pre-fix: realRoot left the symlink unresolved while the target resolved
+    // through it, so this was a FALSE reject. Post-fix both resolve consistently.
+    assert.strictEqual(isWithinRoot(child, nonExistentRoot), true);
+    // A sibling-prefix path through the same symlink must still be rejected.
+    assert.strictEqual(isWithinRoot(path.join(linkAncestor, 'install-root-evil'), nonExistentRoot), false);
+  });
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
   fs.rmSync(outside, { recursive: true, force: true });
